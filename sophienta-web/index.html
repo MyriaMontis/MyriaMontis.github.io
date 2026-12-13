@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Sophienta</title>
+<style>
+  :root { color-scheme: light dark; --page: #f2f2f7; --card: #fff; --text: #000; --sub: #5c5c61; --tint: #2276dd; --wrong: #cc3030; --line: rgba(0,0,0,.18) }
+  @media (prefers-color-scheme: dark) { :root { --page: #000; --card: #1c1c1e; --text: #fff; --sub: #a1a1a8; --tint: #5aa9f5; --wrong: #ff6b61; --line: rgba(255,255,255,.25) } }
+  #gate { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; box-sizing: border-box; background: var(--page); color: var(--text); font-family: -apple-system, "Segoe UI", "Meiryo UI", Meiryo, sans-serif }
+  #gate form { width: min(380px, 100%); box-sizing: border-box; padding: 32px 28px; border-radius: 24px; background: var(--card); text-align: center }
+  #gate h1 { margin: 0 0 6px; font-size: 28px }
+  #gate p { margin: 0; font-size: 15px; line-height: 1.6; color: var(--sub) }
+  #gate input { width: 100%; box-sizing: border-box; margin: 22px 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: transparent; color: inherit; font: 600 19px/1.4 ui-monospace, Consolas, monospace; text-align: center }
+  #gate input::placeholder { color: var(--sub); opacity: .55 }
+  #gate button { width: 100%; margin: 0 0 12px; padding: 12px; border: 0; border-radius: 14px; background: #2276dd; color: #fff; font: 600 17px/1.4 inherit; font-family: inherit; cursor: pointer }
+  #gate button:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px }
+  #gate input:focus { outline: 2px solid var(--tint); outline-offset: 1px }
+  #gate #msg { min-height: 24px }
+  #gate #msg.bad { color: var(--wrong) }
+  #gate[hidden] { display: none }
+</style>
+</head>
+<body>
+<div id="gate" hidden>
+  <form autocomplete="off">
+    <h1>Sophienta</h1>
+    <label for="code"><p>合言葉を入れてください</p></label>
+    <input id="code" maxlength="40" placeholder="xxxxxx-xxxxxx-xxxxxx" aria-describedby="msg" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <button type="submit">開く</button>
+    <p id="msg" role="status"></p>
+  </form>
+</div>
+<div id="root"></div>
+<script>
+(async () => {
+  const SALT = 'EeA1GXZ8wocj4GKF/AcwaQ==', ROUNDS = 2000000, KEEP = 'sophienta.webKey'
+  const gate = document.getElementById('gate'), code = document.getElementById('code'), msg = document.getElementById('msg')
+  const say = (t, bad) => { msg.textContent = t; msg.className = bad ? 'bad' : '' }
+  const bytes = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0))
+  let box = null
+  const load = async () => box ??= new Uint8Array(await (await fetch('app.bin', { cache: 'no-cache' }).then(r => { if (!r.ok) throw 0; return r })).arrayBuffer())
+  // 正しくない合言葉の鍵では、ほどけずに失敗する。
+  const open = async raw => {
+    const b = await load()
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt'])
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, key, b.slice(12))))
+  }
+  const start = async files => {
+    const type = n => n.endsWith('.js') ? 'text/javascript' : n.endsWith('.css') ? 'text/css' : n.endsWith('.png') ? 'image/png' : n.endsWith('.json') ? 'application/json' : 'application/octet-stream'
+    const urls = {}
+    for (const [n, b] of Object.entries(files)) urls[n] = URL.createObjectURL(new Blob([bytes(b)], { type: type(n) }))
+    window.__sophiAssets = urls
+    const css = Object.keys(urls).filter(n => n.endsWith('.css'))
+    await Promise.all(css.map(n => new Promise((ok, no) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = urls[n]; l.onload = ok; l.onerror = no; document.head.append(l) })))
+    await import(urls[Object.keys(urls).find(n => n.endsWith('.js'))])
+    gate.remove()
+  }
+  // 一度開けたブラウザでは、次から聞かない（合言葉そのものではなく、鍵を覚える）。
+  let files = null
+  try {
+    const kept = localStorage.getItem(KEEP)
+    if (kept) files = await open(bytes(kept)).catch(() => null)
+  } catch { /* 覚えられない環境 */ }
+  if (files) return start(files)
+  gate.hidden = false; code.focus()
+  // ハイフンは打っても打たなくてもよい。全角・大文字も同じものとして扱う。
+  const plain = () => code.value.normalize('NFKC').replace(/[^0-9a-z]/gi, '').toLowerCase()
+  let busy = false
+  const go = async () => {
+    if (busy) return
+    const word = plain()
+    if (word.length !== 18) return say('英数字18文字を、半角で入れてください', true)
+    busy = true; code.readOnly = true; say('確かめています…')
+    try {
+      await load()
+      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(word), 'PBKDF2', false, ['deriveBits'])
+      const raw = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(SALT), iterations: ROUNDS }, base, 256))
+      const f = await open(raw).catch(() => null)
+      if (!f) { say('合言葉がちがいます', true); code.select() }
+      else { try { localStorage.setItem(KEEP, btoa(String.fromCharCode(...raw))) } catch { /* 次も聞く */ } return start(f) }
+    } catch { say('読み込めませんでした。つながりを確かめて、もう一度入れてください', true) }
+    busy = false; code.readOnly = false; code.focus()
+  }
+  // 18文字そろったら、そのまま確かめる（貼り付けたときも）。
+  const ready = () => { if (plain().length === 18) go() }
+  code.addEventListener('input', e => { if (!e.isComposing) ready() })
+  code.addEventListener('compositionend', ready)
+  document.querySelector('#gate form').addEventListener('submit', e => { e.preventDefault(); go() })
+})()
+</script>
+</body>
+</html>
