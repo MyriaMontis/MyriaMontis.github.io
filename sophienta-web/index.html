@@ -19,9 +19,36 @@
   #gate #msg { min-height: 24px }
   #gate #msg.bad { color: var(--wrong) }
   #gate[hidden] { display: none }
+  /* 開くときの絵（2026-12-20 Kaz）：黒い画面に MyriaMontis の山4つが寄ってきて、読み込めたら山の形の窓が広がってアプリが見える。
+     山は1つずつ別の箱にして動かす（読み込みで忙しいあいだもカクつかないように）。 */
+  #splash { --u: min(.46px, .12vw); position: absolute; top: 0; left: 0; right: 0; height: calc(100lvh + 200px); z-index: 2147483647; touch-action: none; overflow: hidden; background: #000 }
+  /* 上下のブラウザの帯は、ページの地の色に合わせて変わる。画面に固定した黒い板だと、消したあとも iPhone の帯が黒いまま残る（12/20 見本で確認）。 */
+  html.boot, html.boot body { background: #000 !important }
+  html.boot body { margin: 0; min-height: calc(100lvh + 200px) }
+  html.boot #root { min-height: calc(100lvh + 200px); background: var(--page) }
+  html.boot #root header { position: relative !important }
+  @media (min-width: 700px) { #splash { --u: .62px } }
+  #splash[hidden] { display: none }
+  #splash .sky { position: absolute; left: 0; right: 0; bottom: calc(100% - 50svh); height: 50svh; margin-bottom: calc(var(--u) * -77.5); overflow: hidden }
+  #splash .sky svg { position: absolute; bottom: 0; left: 50%; width: calc(var(--u) * 325); height: calc(var(--u) * 155); margin-left: calc(var(--u) * -162.5); display: block; max-width: none; animation: .5s cubic-bezier(.16,1,.3,1) both }
+  #splash .l { animation-name: from-left !important } #splash .r { animation-name: from-right !important; animation-delay: .08s !important }
+  #splash .h { animation-name: from-below !important; animation-delay: .2s !important } #splash .s { animation-name: from-below !important; animation-delay: .34s !important }
+  @keyframes from-left { from { transform: translateX(-80vw) } }
+  @keyframes from-right { from { transform: translateX(80vw) } }
+  @keyframes from-below { from { transform: translateY(100%) } }
+  #splash .door { position: absolute; inset: 0; width: 100%; height: 100%; display: block; max-width: none }
+  @media (prefers-reduced-motion: reduce) { #splash .sky svg { animation: none !important } }
 </style>
 </head>
 <body>
+<div id="splash" hidden>
+  <div class="sky">
+    <svg class="h" viewBox="20 140 325 155" aria-hidden="true"><path d="M40,290 L54,287.06 L68,278.54 L82,265.27 L96,248.54 L110,230 L124,211.46 L138,194.73 L152,181.46 L166,172.94 L180,170 L194,172.94 L208,181.46 L222,194.73 L236,211.46 L250,230 L264,248.54 L278,265.27 L292,278.54 L306,287.06 L320,290 Z" fill="#FF6B57" opacity=".32"/></svg>
+    <svg class="l" viewBox="20 140 325 155" aria-hidden="true"><path d="M20 295 110 140 190 295Z" fill="#FF6B57" opacity=".8"/></svg>
+    <svg class="r" viewBox="20 140 325 155" aria-hidden="true"><path d="M195 295 280 170 345 295Z" fill="#FF6B57" opacity=".95"/></svg>
+    <svg class="s" viewBox="20 140 325 155" aria-hidden="true"><path d="M165 295 205 235 255 295Z" fill="#FF8A75"/></svg>
+  </div>
+</div>
 <div id="gate" hidden>
   <form autocomplete="off">
     <h1>Sophienta</h1>
@@ -38,6 +65,41 @@
   const gate = document.getElementById('gate'), code = document.getElementById('code'), msg = document.getElementById('msg')
   const say = (t, bad) => { msg.textContent = t; msg.className = bad ? 'bad' : '' }
   const bytes = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0))
+  // 山の絵。show で寄せはじめ、open で「山の形の窓」を広げてアプリを見せる。
+  const splash = document.getElementById('splash'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const wait = ms => new Promise(ok => setTimeout(ok, ms)), frame = () => new Promise(ok => requestAnimationFrame(ok))
+  let shown = 0
+  const show = () => { history.scrollRestoration = 'manual'; document.documentElement.classList.add('boot'); gate.hidden = true; splash.hidden = false; shown = performance.now() }
+  const reveal = async () => {
+    if (!calm) await wait(860 - (performance.now() - shown))
+    // 下のアプリが一度描かれてから開ける。
+    await Promise.race([(async () => { while (!document.getElementById('root').childElementCount) await frame(); await frame(); await frame() })(), wait(3000)])
+    const end = wait(1500)
+    const sky = splash.querySelector('.sky')
+    if (calm) await Promise.race([splash.animate({ opacity: [1, 0] }, 200).finished, end])
+    else {
+      const box = sky.querySelector('.l').getBoundingClientRect(), w = splash.clientWidth, h = splash.clientHeight, u = box.width / 325
+      const ns = 'http://www.w3.org/2000/svg', door = document.createElementNS(ns, 'svg'), wall = document.createElementNS(ns, 'path')
+      door.setAttribute('class', 'door'); door.append(wall); wall.setAttribute('fill-rule', 'evenodd')
+      // 山4つを合わせた外側の線。広がる中心は、いちばん幅のある所（182, 238）。
+      const edge = [[20,295],[110,140],[138,194.5],[152,181.46],[166,172.94],[180,170],[194,172.94],[208,181.46],[222,194.73],[236,211.46],[244,223],[280,170],[345,295]]
+      const cx = w / 2, cy = box.bottom - 57 * u, big = Math.hypot(w / 2, Math.max(cy, h - cy)) / (u * 48)
+      const draw = k => wall.setAttribute('d', `M0 0H${w}V${h}H0Z M${edge.map(([x, y]) => `${(cx + (x - 182.5) * u * k).toFixed(1)} ${(cy + (y - 238) * u * k).toFixed(1)}`).join('L')}Z`)
+      draw(1); splash.prepend(door); splash.style.background = 'none'
+      sky.style.transformOrigin = `50% calc(100% - ${57 * u}px)`; sky.style.overflow = 'visible'
+      // 山の色は、少し縮んでから広がるあいだに消える。
+      const t0 = performance.now(), DOWN = 130, UP = 480
+      const run = (async () => { for (;;) {
+        const t = (await frame()) - t0, a = Math.min(Math.max(t / DOWN, 0), 1), b = Math.min(Math.max((t - DOWN) / UP, 0), 1)
+        const k = b ? .9 * Math.pow(big / .9, b * b * (1.6 - .6 * b)) : 1 - .1 * Math.sin(a * Math.PI / 2)
+        draw(k); sky.style.transform = `scale(${Math.min(k, 8)})`; sky.style.opacity = Math.max(0, 1 - b * 2.6)
+        if (b > .85) document.documentElement.classList.remove('boot')
+        if (b === 1) return
+      } })()
+      await Promise.race([run, end])
+    }
+    document.documentElement.classList.remove('boot'); splash.remove(); history.scrollRestoration = 'auto'
+  }
   let box = null
   const load = async () => box ??= new Uint8Array(await (await fetch('app.bin', { cache: 'no-cache' }).then(r => { if (!r.ok) throw 0; return r })).arrayBuffer())
   // 正しくない合言葉の鍵では、ほどけずに失敗する。
@@ -55,15 +117,19 @@
     await Promise.all(css.map(n => new Promise((ok, no) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = urls[n]; l.onload = ok; l.onerror = no; document.head.append(l) })))
     await import(urls[Object.keys(urls).find(n => n.endsWith('.js'))])
     gate.remove()
+    await reveal()
   }
   // 一度開けたブラウザでは、次から聞かない（合言葉そのものではなく、鍵を覚える）。
   let files = null
   try {
     const kept = localStorage.getItem(KEEP)
+    if (kept) show()
     if (kept) files = await open(bytes(kept)).catch(() => null)
   } catch { /* 覚えられない環境 */ }
-  if (files) return start(files)
-  gate.hidden = false; code.focus()
+  // 開けなかったときは、黒い画面で止めずに入口へ戻す。
+  const back = () => { document.documentElement.classList.remove('boot'); splash.hidden = true; gate.hidden = false }
+  if (files) try { return await start(files) } catch { say('読み込めませんでした。つながりを確かめて、もう一度入れてください', true) }
+  back(); code.focus()
   // ハイフンは打っても打たなくてもよい。全角・大文字も同じものとして扱う。
   const plain = () => code.value.normalize('NFKC').replace(/[^0-9a-z]/gi, '').toLowerCase()
   let busy = false
@@ -78,8 +144,8 @@
       const raw = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(SALT), iterations: ROUNDS }, base, 256))
       const f = await open(raw).catch(() => null)
       if (!f) { say('合言葉がちがいます', true); code.select() }
-      else { try { localStorage.setItem(KEEP, btoa(String.fromCharCode(...raw))) } catch { /* 次も聞く */ } return start(f) }
-    } catch { say('読み込めませんでした。つながりを確かめて、もう一度入れてください', true) }
+      else { try { localStorage.setItem(KEEP, btoa(String.fromCharCode(...raw))) } catch { /* 次も聞く */ } show(); return await start(f) }
+    } catch { back(); say('読み込めませんでした。つながりを確かめて、もう一度入れてください', true) }
     busy = false; code.readOnly = false; code.focus()
   }
   // 18文字そろったら、そのまま確かめる（貼り付けたときも）。
